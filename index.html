@@ -1,0 +1,516 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>Sorry Quest — yaar maan jaa naa!!!! sorry 💖</title>
+<style>
+  html,body { height:100%; margin:0; -webkit-tap-highlight-color: transparent; background:#f8eef8;}
+  canvas { display:block; width:100%; height:100vh; touch-action:none; }
+  /* Small fallback UI for non-canvas or controls hint */
+  #hint {
+    position: absolute; left:0; right:0; bottom:14px; text-align:center;
+    font-family: system-ui,-apple-system,Segoe UI,Roboto,"Helvetica Neue",Arial;
+    color:#6b4b7a; font-size:14px; pointer-events:none;
+    text-shadow:0 1px 0 rgba(255,255,255,0.4);
+  }
+  /* Apology overlay */
+  #overlay {
+    position:fixed; inset:0; display:flex; align-items:center; justify-content:center;
+    background:linear-gradient(0deg, rgba(0,0,0,0.45), rgba(0,0,0,0.2));
+    opacity:0; pointer-events:none; transition:opacity .45s ease;
+  }
+  #card {
+    background: white; border-radius:14px; padding:20px 26px; max-width:90%;
+    text-align:center; font-family:system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+    box-shadow: 0 10px 30px rgba(80,30,100,0.12);
+  }
+  #apology {
+    font-size:20px; color:#6b2b7a; line-height:1.1; font-weight:700;
+    letter-spacing:0.6px;
+  }
+  #sub {
+    margin-top:8px; color:#8a6b93; font-weight:500; font-size:14px;
+  }
+  #overlay.show { opacity:1; pointer-events:auto; }
+  #playagain {
+    margin-top:14px; display:inline-block; background:#ffd6ec; border-radius:10px; padding:8px 12px;
+    color:#6b2b7a; font-weight:700; text-decoration:none;
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hint">Tap left/right side to move • Reach the glowing heart to see the message</div>
+
+<div id="overlay" role="dialog" aria-hidden="true">
+  <div id="card">
+    <div id="apology">yaar maan jaa naa!!!! sorry 💖</div>
+    <div id="sub">I made this for you — please click play again if you want to try the little quest again.</div>
+    <a id="playagain" href="#" onclick="restart(); return false;">Play again</a>
+  </div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+
+  // sizing
+  function fit() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.floor(innerWidth * dpr);
+    canvas.height = Math.floor(innerHeight * dpr);
+    canvas.style.width = innerWidth + 'px';
+    canvas.style.height = innerHeight + 'px';
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+  }
+  fit();
+  window.addEventListener('resize', fit);
+
+  // world settings
+  const W = () => innerWidth;
+  const H = () => innerHeight;
+  let camX = 0;
+
+  // player
+  const player = {
+    x: 70,
+    y: 0,
+    vy: 0,
+    w: 36,
+    grounded: false,
+    speed: 120, // px/sec
+  };
+
+  // goal
+  let goalX;
+  const worldLength = 1200; // total world width in px
+
+  // input
+  let moveDir = 0; // -1 left, 1 right
+  let touchingLeft = false, touchingRight = false;
+
+  function touchStartHandler(e) {
+    e.preventDefault();
+    for (const t of e.changedTouches || []) {
+      const tx = t.clientX;
+      if (tx < innerWidth * 0.5) touchingLeft = true;
+      else touchingRight = true;
+    }
+    updateDir();
+  }
+  function touchEndHandler(e) {
+    for (const t of e.changedTouches || []) {
+      const tx = t.clientX;
+      if (tx < innerWidth * 0.5) touchingLeft = false;
+      else touchingRight = false;
+    }
+    updateDir();
+  }
+  function mDown(e) {
+    const mx = e.clientX || (e.touches && e.touches[0].clientX);
+    if (mx < innerWidth * 0.5) { touchingLeft = true; }
+    else touchingRight = true;
+    updateDir();
+  }
+  function mUp(e) {
+    touchingLeft = touchingRight = false;
+    updateDir();
+  }
+  function updateDir(){
+    moveDir = touchingLeft ? -1 : (touchingRight ? 1 : 0);
+  }
+  window.addEventListener('touchstart', touchStartHandler, {passive:false});
+  window.addEventListener('touchend', touchEndHandler);
+  window.addEventListener('mousedown', mDown);
+  window.addEventListener('mouseup', mUp);
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowLeft') moveDir = -1;
+    if (e.key === 'ArrowRight') moveDir = 1;
+    if (e.key === ' ' || e.key === 'ArrowUp') {
+      if (player.grounded) { player.vy = -360; player.grounded=false; }
+    }
+  });
+  window.addEventListener('keyup', (e) => {
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') moveDir = 0;
+  });
+
+  // clouds & background elements
+  const clouds = [];
+  for (let i=0;i<12;i++){
+    clouds.push({
+      x: Math.random()*worldLength,
+      y: 30 + Math.random()* (H()-100),
+      s: 0.6 + Math.random()*1.4,
+      phase: Math.random()*Math.PI*2
+    });
+  }
+
+  // stars or sparkles
+  const sparks = [];
+  function emitSpark(x,y,count=10){
+    for(let i=0;i<count;i++){
+      sparks.push({
+        x, y,
+        vx:(Math.random()-0.5)*200,
+        vy:(Math.random()-0.9)*-120 - 20,
+        life: 0.9 + Math.random()*0.8,
+        size: 2 + Math.random()*4,
+        t:0
+      });
+    }
+  }
+
+  // simple particle confetti for finish
+  const confetti = [];
+
+  // game state
+  let last = performance.now();
+  let finished = false;
+  let fade = 0;
+
+  function restart(){
+    player.x = 70;
+    player.y = 0;
+    player.vy = 0;
+    camX = 0;
+    finished = false;
+    fade = 0;
+    document.getElementById('overlay').classList.remove('show');
+    confetti.length = 0;
+    sparks.length = 0;
+  }
+  window.restart = restart;
+
+  // set goal when starting
+  function setup() {
+    goalX = worldLength - 140;
+    player.y = H() - 90;
+    player.grounded = true;
+  }
+  setup();
+
+  // little sound using WebAudio for celebration (generated)
+  let audioCtx = null;
+  function playDing(){
+    try {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.type = 'sine';
+      o.frequency.value = 880;
+      o.connect(g);
+      g.connect(audioCtx.destination);
+      g.gain.value = 0;
+      const now = audioCtx.currentTime;
+      g.gain.linearRampToValueAtTime(0.12, now + 0.005);
+      o.frequency.exponentialRampToValueAtTime(600, now + 0.28);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 1.2);
+      o.start();
+      o.stop(now + 1.2);
+    } catch (e) {
+      // no audio permission or context
+    }
+  }
+
+  // game loop
+  function step(t) {
+    const dt = Math.min(0.032, (t - last) / 1000);
+    last = t;
+    update(dt);
+    render();
+    requestAnimationFrame(step);
+  }
+
+  function update(dt) {
+    const gravity = 1200;
+    // horizontal movement
+    player.x += (moveDir * player.speed) * dt;
+    player.x = Math.max(20, Math.min(player.x, worldLength - 20));
+
+    // vertical
+    player.vy += gravity * dt;
+    player.y += player.vy * dt;
+    const groundY = H() - 60;
+    if (player.y >= groundY) {
+      player.y = groundY;
+      player.vy = 0;
+      player.grounded = true;
+    }
+
+    // camera follows
+    const targetCam = Math.max(0, Math.min(worldLength - W(), player.x - W()/2));
+    camX += (targetCam - camX) * Math.min(1, dt * 8);
+
+    // update clouds
+    for (let c of clouds){
+      c.phase += dt * 0.2;
+      c.x += dt * 6 * (0.3 + c.s);
+      if (c.x > worldLength + 200) c.x = -200;
+    }
+
+    // sparks update
+    for (let i=sparks.length-1;i>=0;i--){
+      const p = sparks[i];
+      p.t += dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += 200 * dt;
+      if (p.t > p.life) sparks.splice(i,1);
+    }
+
+    // confetti
+    for (let i=confetti.length-1;i>=0;i--){
+      const p = confetti[i];
+      p.t += dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += 300*dt;
+      p.rot += p.vr * dt;
+      if (p.t > p.life) confetti.splice(i,1);
+    }
+
+    // finishing detection
+    if (!finished && player.x >= goalX - 10) {
+      finished = true;
+      triggerFinish();
+    }
+
+    // subtle fade when finished
+    if (finished) fade = Math.min(1, fade + dt * 1.2);
+  }
+
+  function triggerFinish(){
+    // spawn confetti & sparks
+    for (let i=0;i<40;i++){
+      confetti.push({
+        x: player.x + (Math.random()-0.5)*80,
+        y: player.y - 20 + (Math.random()-0.5)*40,
+        vx: (Math.random()-0.5)*260,
+        vy: -200 - Math.random()*100,
+        life: 1.6 + Math.random()*0.8,
+        t:0,
+        rot: Math.random()*6,
+        vr: (Math.random()-0.5)*6,
+        color: ['#ffd6ec','#ffefc7','#ffd1ff','#cfefff'][Math.floor(Math.random()*4)]
+      });
+    }
+    emitSpark(player.x + 40, player.y - 10, 18);
+
+    // play sound
+    try { playDing(); } catch(e){}
+
+    // show overlay after a small delay
+    setTimeout(()=> {
+      document.getElementById('overlay').classList.add('show');
+      document.getElementById('overlay').setAttribute('aria-hidden','false');
+    }, 450);
+  }
+
+  // rendering
+  function render() {
+    // clear
+    ctx.clearRect(0,0,W(),H());
+
+    // dreamy gradient background
+    const g = ctx.createLinearGradient(0,0,0,H());
+    g.addColorStop(0, '#fbefff');
+    g.addColorStop(1, '#f6f0ff');
+    ctx.fillStyle = g;
+    ctx.fillRect(0,0,W(),H());
+
+    // moving soft sun / glow
+    const sunX = (worldLength - W()) * 0.03 - camX * 0.02 + W() * 0.85;
+    const grad = ctx.createRadialGradient(sunX, H()*0.12, 10, sunX, H()*0.12, 160);
+    grad.addColorStop(0, 'rgba(255,236,240,0.9)');
+    grad.addColorStop(1, 'rgba(255,236,240,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(sunX, H()*0.12, 160,0,Math.PI*2);
+    ctx.fill();
+
+    // background clouds
+    for (const c of clouds) {
+      const x = c.x - camX * 0.4;
+      const y = c.y;
+      drawCloud(x, y, c.s);
+    }
+
+    // ground/soft platform
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    const groundTop = H() - 80;
+    ctx.fillRect(-10, groundTop, W()+20, 160);
+
+    // dreamy path (subtle)
+    ctx.strokeStyle = 'rgba(200,170,220,0.08)';
+    ctx.lineWidth = 12;
+    ctx.beginPath();
+    ctx.moveTo(-200, groundTop + 20);
+    ctx.lineTo(worldLength - camX + 200, groundTop + 20);
+    ctx.stroke();
+
+    // decorative floating stars
+    for (let i=0;i<8;i++){
+      const px = (i * 220 + 120) - camX*0.8;
+      const py = 80 + ((i*31) % 140);
+      drawStar(px, py, 2 + (i%3));
+    }
+
+    // goal glowing heart area
+    const gX = goalX - camX;
+    drawGoal(gX, H() - 120, fade);
+
+    // draw path features like small plants or clouds
+    for (let i=0;i<6;i++){
+      const bx = (i*220 + 40) - camX;
+      drawMound(bx, H()-60);
+    }
+
+    // player
+    drawPlayer(player.x - camX, player.y);
+
+    // sparks
+    for (const s of sparks) {
+      const alpha = 1 - (s.t / s.life);
+      ctx.fillStyle = `rgba(255,225,255,${alpha})`;
+      ctx.beginPath();
+      ctx.ellipse(s.x - camX, s.y, s.size, s.size*0.8, 0, 0, Math.PI*2);
+      ctx.fill();
+    }
+
+    // confetti
+    for (const p of confetti) {
+      ctx.save();
+      ctx.translate(p.x - camX, p.y);
+      ctx.rotate(p.rot);
+      ctx.fillStyle = p.color;
+      ctx.fillRect(-4, -6, 8, 12);
+      ctx.restore();
+    }
+
+    // subtle vignette when finished
+    if (finished) {
+      ctx.fillStyle = `rgba(110,40,110,${0.06 + fade*0.22})`;
+      ctx.fillRect(0,0,W(),H());
+    }
+  }
+
+  // drawing helpers
+  function drawCloud(x,y,scale=1){
+    ctx.save();
+    ctx.globalAlpha = 0.95;
+    ctx.fillStyle = 'rgba(255,255,255,0.95)';
+    ctx.beginPath();
+    ctx.ellipse(x, y, 48*scale, 24*scale, 0, 0, Math.PI*2);
+    ctx.ellipse(x+28*scale, y-6*scale, 36*scale, 18*scale, 0, 0, Math.PI*2);
+    ctx.ellipse(x-28*scale, y-6*scale, 36*scale, 18*scale, 0, 0, Math.PI*2);
+    ctx.fill();
+    ctx.restore();
+  }
+  function drawStar(x,y,r=2){
+    ctx.save();
+    ctx.fillStyle = 'rgba(255,245,255,0.9)';
+    ctx.beginPath();
+    ctx.ellipse(x,y,r*1.2,r,0,0,Math.PI*2);
+    ctx.fill();
+    ctx.restore();
+  }
+  function drawMound(x,y){
+    ctx.save();
+    ctx.fillStyle = 'rgba(245,238,251,0.9)';
+    ctx.beginPath();
+    ctx.arc(x, y, 20, 0, Math.PI*2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawGoal(x,y,alpha=0){
+    // glow
+    const g = ctx.createRadialGradient(x, y, 8, x, y, 86);
+    g.addColorStop(0, `rgba(255,180,220,${0.95})`);
+    g.addColorStop(0.5, `rgba(255,200,240,${0.55 + alpha*0.45})`);
+    g.addColorStop(1, `rgba(255,200,240,${0})`);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, 96*(0.85 + alpha*0.15), 0, Math.PI*2);
+    ctx.fill();
+
+    // heart shape
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(1.0 + alpha*0.08, 1.0 + alpha*0.04);
+    ctx.beginPath();
+    ctx.moveTo(0, 8);
+    ctx.bezierCurveTo(-22, -6, -38, 8, 0, 34);
+    ctx.bezierCurveTo(38, 8, 22, -6, 0, 8);
+    ctx.fillStyle = '#ff78b8';
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawPlayer(sx, sy){
+    // body bob when walking
+    const t = performance.now() / 320;
+    const bob = Math.sin(t) * (moveDir !== 0 ? 3 : 1.2);
+
+    // shadow
+    ctx.beginPath();
+    ctx.fillStyle = 'rgba(160,120,170,0.12)';
+    ctx.ellipse(sx + 6, sy + 34, 18, 6, 0, 0, Math.PI*2);
+    ctx.fill();
+
+    // body (circle)
+    ctx.save();
+    ctx.translate(sx, sy - 4 + bob);
+    // torso
+    ctx.fillStyle = '#ffe8f5';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, player.w/2, player.w/2.6, 0, 0, Math.PI*2);
+    ctx.fill();
+
+    // face
+    ctx.fillStyle = '#6b2b7a';
+    ctx.beginPath();
+    ctx.ellipse(-7, -6, 3, 3.2, 0, 0, Math.PI*2); // left eye
+    ctx.ellipse(7, -6, 3, 3.2, 0, 0, Math.PI*2);  // right eye
+    ctx.fill();
+
+    // smile
+    ctx.beginPath();
+    ctx.strokeStyle = '#6b2b7a';
+    ctx.lineWidth = 1.8;
+    ctx.lineCap = 'round';
+    ctx.moveTo(-6, -0);
+    ctx.quadraticCurveTo(0, 6, 6, 0);
+    ctx.stroke();
+
+    // little scarf
+    ctx.fillStyle = '#ffd6ec';
+    ctx.beginPath();
+    ctx.ellipse(0, 8, 12, 6, 0, 0, Math.PI*2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  // start loop
+  requestAnimationFrame(step);
+
+  // quick accessibility: clicking overlay hides on restart
+  document.getElementById('playagain').addEventListener('click', () => {
+    restart();
+  });
+
+  // show a short hint fade after a bit
+  setTimeout(()=> {
+    const el = document.getElementById('hint');
+    el.style.transition = 'opacity .9s';
+    el.style.opacity = '0.7';
+    setTimeout(()=> el.style.opacity = '0.45', 3000);
+  }, 800);
+})();
+</script>
+</body>
+</html>
